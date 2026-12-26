@@ -38,7 +38,7 @@ $app = new class extends Container {
 };
 Container::setInstance($app);
 Facade::setFacadeApplication($app);
-$app['config'] = new Repository(['seat-hr' => ['squad_id' => 9]]);
+$app['config'] = new Repository();
 $db = new Manager($app);
 $db->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'foreign_key_constraints' => true]);
 $db->setEventDispatcher(new Dispatcher($app));
@@ -69,7 +69,8 @@ Gate::swap(new class {
 $migration = require glob(__DIR__.'/../database/migrations/*.php')[0];
 $migration->up();
 DB::unprepared(<<<'SQL'
-CREATE TABLE squads (id INTEGER PRIMARY KEY, type TEXT);
+CREATE TABLE global_settings (name TEXT PRIMARY KEY, value TEXT, created_at TEXT, updated_at TEXT);
+CREATE TABLE squads (id INTEGER PRIMARY KEY, type TEXT, name TEXT);
 CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
 CREATE TABLE squad_member (squad_id INTEGER, user_id INTEGER, created_at TEXT, updated_at TEXT, PRIMARY KEY(squad_id,user_id));
 CREATE TABLE squad_role (squad_id INTEGER, role_id INTEGER);
@@ -77,7 +78,7 @@ CREATE TABLE roles (id INTEGER PRIMARY KEY);
 CREATE TABLE role_user (role_id INTEGER, user_id INTEGER);
 CREATE TABLE refresh_tokens (user_id INTEGER, character_id INTEGER, deleted_at TEXT);
 CREATE TABLE character_affiliations (character_id INTEGER, corporation_id INTEGER, alliance_id INTEGER);
-INSERT INTO squads VALUES (9,'hidden'), (2,'manual'), (3,'hidden');
+INSERT INTO squads VALUES (9,'hidden','Blacklist'), (2,'manual','Public'), (3,'hidden','Private');
 INSERT INTO users VALUES (1,'A'), (2,'B'), (3,'C');
 INSERT INTO squad_member VALUES (2,1,NULL,NULL), (3,1,NULL,NULL), (2,2,NULL,NULL), (2,3,NULL,NULL);
 INSERT INTO roles VALUES (7),(8);
@@ -86,6 +87,15 @@ INSERT INTO role_user VALUES (7,1),(7,2),(7,3);
 INSERT INTO refresh_tokens VALUES (1,10,NULL),(1,11,NULL),(2,20,NULL),(3,30,'2025-01-01');
 INSERT INTO character_affiliations VALUES (11,101,201),(20,102,201),(30,101,201);
 SQL);
+$settingsMigration = require glob(__DIR__.'/../database/migrations/*.php')[1];
+$_ENV['SEAT_HR_BLACKLIST_SQUAD_ID'] = '9';
+$settingsMigration->up();
+check(Blacklist::squadId() === 9, 'import existing hidden squad on upgrade');
+unset($_ENV['SEAT_HR_BLACKLIST_SQUAD_ID']);
+$settingsMigration->down();
+$_ENV['SEAT_HR_BLACKLIST_SQUAD_ID'] = '0';
+$settingsMigration->up();
+check(Blacklist::squadId() === 0, 'fresh install has no selected squad');
 SquadMember::observe(SquadMemberObserver::class);
 Http::swap(new Factory());
 Http::fake(['esi.evetech.net/*' => Http::response([
@@ -99,6 +109,9 @@ check(array_column($targets, 'kind') === ['character', 'corporation', 'alliance'
 
 $service = new Blacklist();
 $members = fn ($user) => DB::table('squad_member')->where('user_id', $user)->pluck('squad_id')->all();
+invalid(fn () => $service->add($targets[0], 42, 'unconfigured'), 'squad');
+check(DB::table('hr_blacklist')->count() === 0, 'unconfigured add leaves no entry');
+$service->configure(9);
 $service->add($targets[0], 42, 'pilot');
 check($members(1) === [9] && $members(2) === [2], 'pilot replaces manual and hidden squads');
 check(DB::table('role_user')->where('user_id', 1)->pluck('role_id')->all() === [8], 'SeAT pivot observer updates roles');
@@ -189,7 +202,26 @@ $permissions->permissions = ['global.hr_blacklist_add'];
 check($controller->entries(hrRequest('blacklist', 0))['entries'] === null, 'add-only user cannot read history');
 $permissions->permissions = ['global.hr_blacklist_view'];
 check($controller->entries(hrRequest('blacklist', 0))['entries']->total() === 4, 'viewer sees active and historical entries');
-$app['config']->set('seat-hr.squad_id', 2);
+$settingsRequest = hrRequest('blacklist', 0, ['squad' => 3]);
+check($controller->entries($settingsRequest)['settings'] === null, 'viewers cannot see hidden squad options');
+denied(fn () => $controller->saveSettings($settingsRequest, $service), 403, 'only superusers may change squad');
+$permissions->permissions[] = 'global.superuser';
+$options = $controller->entries($settingsRequest)['settings'];
+check($options['selected'] === 9 && $options['squads']->keys()->sort()->values()->all() === [3, 9], 'only hidden squads offered');
+foreach ([2, 999] as $id) {
+    invalid(fn () => $controller->saveSettings(hrRequest('blacklist', 0, ['squad' => $id]), $service), 'squad');
+}
+DB::table('squad_member')->insert(['squad_id' => 3, 'user_id' => 3]);
+invalid(fn () => $controller->saveSettings($settingsRequest, $service), 'squad');
+check(Blacklist::squadId() === 9 && $members(1) === [9] && count($members(3)) === 2, 'protect unrelated squad members');
+DB::table('squad_member')->where('squad_id', 3)->delete();
+$controller->saveSettings($settingsRequest, $service);
+check(Blacklist::squadId() === 3 && $members(1) === [3], 'save moves active matches immediately');
+DB::table('squad_member')->insert(['squad_id' => 2, 'user_id' => 1]);
+(new Blacklist())->sync();
+check($members(1) === [3], 'later sync uses saved selection');
+$service->configure(9);
+DB::table('squads')->where('id', 9)->update(['type' => 'auto']);
 invalid(fn () => $service->remove(4, 42, 'unsafe squad'), 'squad');
 check($members(1) === [9] && DB::table('hr_blacklist')->find(4)->active, 'invalid squad leaves state unchanged');
 
@@ -203,4 +235,5 @@ foreach (glob(__DIR__.'/../resources/views/*.blade.php') as $view) {
     token_get_all($compiler->compileString(file_get_contents($view)), TOKEN_PARSE);
 }
 echo "PASS Blade templates compile\n";
+$settingsMigration->down();
 $migration->down();

@@ -15,5 +15,6 @@ Route::middleware(['web', 'auth', 'locale'])->prefix('hr')->name('hr.')->group(f
 
     Route::get('blacklist', [HrController::class, 'entries'])->name('blacklist');
     Route::post('blacklist', [HrController::class, 'add'])->name('blacklist.add');
+    Route::post('blacklist/settings', [HrController::class, 'saveSettings'])->name('blacklist.settings');
     Route::post('blacklist/remove', [HrController::class, 'remove'])->name('blacklist.remove');
 });

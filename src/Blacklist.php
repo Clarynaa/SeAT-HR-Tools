@@ -10,7 +10,7 @@ class Blacklist
 {
     public function add(array $target, int $actor, string $reason, ?int $ticket = null): void
     {
-        $this->sync(function () use ($target, $actor, $reason, $ticket) {
+        $this->reconcile(function () use ($target, $actor, $reason, $ticket) {
             if (DB::table('hr_blacklist')->where('active', true)
                 ->where('kind', $target['kind'])->where('entity_id', $target['entity_id'])->exists()) {
                 throw ValidationException::withMessages(['reason' => 'This entity is already blacklisted.']);
@@ -25,7 +25,7 @@ class Blacklist
 
     public function remove(int $id, int $actor, string $reason): void
     {
-        $this->sync(function () use ($id, $actor, $reason) {
+        $this->reconcile(function () use ($id, $actor, $reason) {
             $changed = DB::table('hr_blacklist')->where('id', $id)->where('active', true)->update([
                 'removed_by' => $actor, 'removal_reason' => $reason,
                 'removed_at' => now(), 'active' => null,
@@ -34,15 +34,40 @@ class Blacklist
         });
     }
 
-    public function sync(?callable $change = null): void
+    private static function setting()
     {
-        DB::transaction(function () use ($change) {
-            // Serialize changes against the same dedicated squad, including scheduled runs.
-            $squad = Squad::withoutGlobalScopes()->whereKey(config('seat-hr.squad_id'))
+        return DB::table('global_settings')->where('name', 'hr_blacklist_squad_id');
+    }
+
+    public static function squadId(): int
+    {
+        return (int) self::setting()->value('value');
+    }
+
+    public function configure(int $squadId): void
+    {
+        $this->reconcile(selection: $squadId);
+    }
+
+    public function sync(): void
+    {
+        $this->reconcile();
+    }
+
+    private function reconcile(?callable $change = null, ?int $selection = null): void
+    {
+        DB::transaction(function () use ($change, $selection) {
+            // Lock the setting first so a concurrent sync cannot act on the previous squad.
+            $setting = self::setting()->lockForUpdate()->first();
+            if (! $setting) {
+                throw ValidationException::withMessages(['squad' => 'Run the HR Tools migrations first.']);
+            }
+            $previous = (int) $setting->value;
+            $squad = Squad::withoutGlobalScopes()->whereKey($selection ?? $previous)
                 ->where('type', 'hidden')->lockForUpdate()->first();
             if (! $squad) {
                 throw ValidationException::withMessages([
-                    'squad' => 'Configure SEAT_HR_BLACKLIST_SQUAD_ID with a dedicated hidden squad.',
+                    'squad' => 'Ask a SeAT administrator to select a hidden squad in HR Tools → Blacklist → Settings.',
                 ]);
             }
 
@@ -52,6 +77,15 @@ class Blacklist
 
             $wanted = $this->matchingUsers();
             $current = DB::table('squad_member')->where('squad_id', $squad->id)->pluck('user_id');
+            if ($selection !== null && $selection !== $previous) {
+                if ($current->diff($wanted)->isNotEmpty()) {
+                    throw ValidationException::withMessages([
+                        'squad' => 'This squad contains users outside the blacklist. Choose a dedicated empty squad.',
+                    ]);
+                }
+                self::setting()->update(['value' => json_encode($selection), 'updated_at' => now()]);
+            }
+
             $departing = $current->diff($wanted);
             if ($departing->isNotEmpty()) {
                 $squad->members()->detach($departing->all());

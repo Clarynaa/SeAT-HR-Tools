@@ -11,7 +11,7 @@ Once Packagist indexes the release, add `clarynaa/seat-hr-tools` to the comma-se
 For a disposable test stack using the official SeAT 5 Compose configuration with the packages mount enabled, run from the Compose directory. Leave HR Tools out of `SEAT_PLUGINS` when using this method. The development override runs a full Composer update on startup.
 
 ```sh
-git clone --depth 1 --branch v0.1.0 https://github.com/Clarynaa/SeAT-HR-Tools.git packages/seat-hr-tools
+git clone --depth 1 --branch v0.1.1 https://github.com/Clarynaa/SeAT-HR-Tools.git packages/seat-hr-tools
 cp -n packages/seat-hr-tools/docker/override.json packages/override.json
 docker compose up -d --force-recreate front worker scheduler
 # After startup
@@ -26,7 +26,7 @@ Use PHP 8.1+ and SeAT 5. Run these commands from the **SeAT application root** a
 
 ```sh
 composer config repositories.hr vcs https://github.com/Clarynaa/SeAT-HR-Tools.git
-composer require clarynaa/seat-hr-tools:0.1.0
+composer require clarynaa/seat-hr-tools:0.1.1
 php artisan optimize:clear
 php artisan migrate
 ```
@@ -35,11 +35,15 @@ Laravel discovers the provider through Composer. For container deployments, incl
 
 ### Configure the blacklist before using it
 
-1. Create a **new, empty, hidden** SeAT squad called **Blacklist**. Give it no privileged roles. Find the numeric squad ID in the squad URL.
-2. Set `SEAT_HR_BLACKLIST_SQUAD_ID` in SeAT's environment to that ID. Run `php artisan config:clear` and restart long-running workers. The plugin rejects missing, manual or automatic squads.
-3. Run `php artisan hr:sync-blacklist` and check `php artisan schedule:list`. Ensure the SeAT scheduler runs regularly. Reconciliation runs every five minutes when configured.
+1. Create a **new, empty, hidden** SeAT squad called **Blacklist**. Give it no privileged roles.
+2. As a SeAT superuser, open **HR Tools → Blacklist → Settings**. Choose the squad by name and select **Save and synchronize**. Only hidden squads are available. A new selection containing users outside the blacklist is rejected.
+3. Check that the SeAT scheduler runs regularly. The plugin checks the saved setting every five minutes. You can also run `php artisan hr:sync-blacklist` manually.
 
-**Use a dedicated squad.** Reconciliation removes anyone in the configured squad who does not match the active list. Check the ID carefully. Try the workflow on a test installation before granting add access.
+**Saving immediately moves all matching accounts into the selected squad and removes their other memberships.** Keep this squad dedicated to the blacklist. Subsequent synchronizations remove any nonmatching users from it. No container restart is needed when changing the selection.
+
+### Upgrading from v0.1.0
+
+Run the normal SeAT migrations (automatic on official Docker web startup). The migration imports the previous `SEAT_HR_BLACKLIST_SQUAD_ID` once if available and pointing to a hidden squad. Verify the selection in **Blacklist → Settings** before removing the old environment variable. If the value was missing or invalid, select a squad to enable blacklist changes and scheduled synchronization. Existing entries are preserved.
 
 ## Access
 

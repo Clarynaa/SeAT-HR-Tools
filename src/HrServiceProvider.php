@@ -11,7 +11,6 @@ class HrServiceProvider extends AbstractSeatPlugin
     {
         $this->registerPermissions(__DIR__.'/../config/permissions.php');
         $this->mergeConfigFrom(__DIR__.'/../config/sidebar.php', 'package.sidebar');
-        $this->mergeConfigFrom(__DIR__.'/../config/hr.php', 'seat-hr');
     }
 
     public function boot(): void
@@ -23,9 +22,8 @@ class HrServiceProvider extends AbstractSeatPlugin
         if ($this->app->runningInConsole()) {
             $this->commands([SyncBlacklist::class]);
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
-                if (config('seat-hr.squad_id')) {
-                    $schedule->command('hr:sync-blacklist')->everyFiveMinutes()->withoutOverlapping(10);
-                }
+                $schedule->command('hr:sync-blacklist')->everyFiveMinutes()
+                    ->when(fn () => Blacklist::squadId() > 0)->withoutOverlapping(10);
             });
         }
     }

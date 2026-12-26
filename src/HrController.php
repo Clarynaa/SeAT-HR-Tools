@@ -149,7 +149,21 @@ class HrController
             ->when($request->filled('q'), fn ($query) => $query->where('name', trim($request->input('q'))))
             ->orderByDesc('active')->orderByDesc('id')->paginate(20)->withQueryString() : null;
 
-        return view('hr::blacklist', compact('section', 'results', 'entries', 'add', 'remove'));
+        $settings = Gate::allows('global.superuser') ? [
+            'selected' => Blacklist::squadId(),
+            'squads' => DB::table('squads')->where('type', 'hidden')->orderBy('name')->pluck('name', 'id'),
+        ] : null;
+
+        return view('hr::blacklist', compact('section', 'results', 'entries', 'add', 'remove', 'settings'));
+    }
+
+    public function saveSettings(Request $request, Blacklist $blacklist)
+    {
+        Gate::authorize('global.superuser');
+        $data = $request->validate(['squad' => 'required|integer|min:1']);
+        $blacklist->configure((int) $data['squad']);
+
+        return redirect()->route('hr.blacklist')->with('hr_message', 'Blacklist squad saved and memberships synchronized.');
     }
 
     public function add(Request $request, Blacklist $blacklist)
