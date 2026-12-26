@@ -1,1 +1,73 @@
-# SeAT-HR-Tools
+# SeAT HR Tools
+
+A SeAT 5 plugin for diplomacy, blacklisting and recruitment. The **HR Tools** sidebar shows the sections available to the signed-in user.
+
+## SeAT 5 Docker
+
+Once Packagist indexes the release, add `clarynaa/seat-hr-tools` to the comma-separated `SEAT_PLUGINS` list in your SeAT Docker `.env`. Preserve any other plugins. Run `docker compose up -d --force-recreate front worker scheduler`. The web container runs migrations on startup. Verify with `docker compose exec front php artisan route:list --path=hr`.
+
+### Test directly from GitHub before indexing
+
+For a disposable test stack using the official SeAT 5 Compose configuration with the packages mount enabled, run from the Compose directory. Leave HR Tools out of `SEAT_PLUGINS` when using this method. The development override runs a full Composer update on startup.
+
+```sh
+git clone --depth 1 --branch v0.1.0 https://github.com/Clarynaa/SeAT-HR-Tools.git packages/seat-hr-tools
+cp -n packages/seat-hr-tools/docker/override.json packages/override.json
+docker compose up -d --force-recreate front worker scheduler
+# After startup
+docker compose exec front php artisan route:list --path=hr
+```
+
+If you already have a packages/override.json, merge the autoload and providers entries manually before restarting. When switching to Packagist, remove only this plugin's override entries and recreate the containers.
+
+## Composer install
+
+Use PHP 8.1+ and SeAT 5. Run these commands from the **SeAT application root** as the SeAT application user. For a local checkout, replace the first command with `composer config repositories.hr path /absolute/path/to/SeAT-HR-Tools` and use the checkout's branch in the version constraint.
+
+```sh
+composer config repositories.hr vcs https://github.com/Clarynaa/SeAT-HR-Tools.git
+composer require clarynaa/seat-hr-tools:0.1.0
+php artisan optimize:clear
+php artisan migrate
+```
+
+Laravel discovers the provider through Composer. For container deployments, include the package and configuration in both the web and scheduler environments.
+
+### Configure the blacklist before using it
+
+1. Create a **new, empty, hidden** SeAT squad called **Blacklist**. Give it no privileged roles. Find the numeric squad ID in the squad URL.
+2. Set `SEAT_HR_BLACKLIST_SQUAD_ID` in SeAT's environment to that ID. Run `php artisan config:clear` and restart long-running workers. The plugin rejects missing, manual or automatic squads.
+3. Run `php artisan hr:sync-blacklist` and check `php artisan schedule:list`. Ensure the SeAT scheduler runs regularly. Reconciliation runs every five minutes when configured.
+
+**Use a dedicated squad.** Reconciliation removes anyone in the configured squad who does not match the active list. Check the ID carefully. Try the workflow on a test installation before granting add access.
+
+## Access
+
+Grant the global permissions through SeAT roles. For squad-based access, attach the role to the appropriate squad, for example the Diplomacy squad. SeAT administrators retain their normal override.
+
+| Permission | Access |
+| --- | --- |
+| `global.hr_diplomacy` | Open, read, annotate, close and reopen diplomacy tickets |
+| `global.hr_blacklist_view` | See active entries, reasons, timestamps, actors and removal history |
+| `global.hr_blacklist_add` | Add from ESI or, with diplomacy access, from a diplomacy ticket |
+| `global.hr_blacklist_remove` | Lift an entry with a reason. Without view access, the entry ID is required |
+| `global.hr_recruitment` | Manage ordinary recruitment tickets and notes |
+| `global.hr_opsec` | Full recruitment access including OPSEC-only tickets and notes |
+
+## Workflow
+
+Search by **exact name** with ESI's public `POST /latest/universe/ids/` endpoint. No character search scope is required. Select the matching pilot, corporation or alliance by type and EVE ID. Only the search name goes to ESI. The lookup also filters local records by name. Clear it to see all records.
+
+Open a ticket with a subject and first interaction. Each note or status change records the SeAT user ID and time. In Recruitment, restrict the entire ticket at creation to hide the subject and all interactions, or add an OPSEC note to an ordinary ticket. Closing and reopening reasons on ordinary tickets are visible to basic recruiters.
+
+From Diplomacy, expand **Blacklist**, supply a separate reason and confirm. Blacklist viewers can read this reason, so keep confidential ticket details out of it. The entry retains a reference to the originating ticket. Removing an entry preserves the audit history.
+
+### Effect on access
+
+- Adding or lifting an entry immediately reconciles the whole list. A pilot matches any active linked character. Corporations and alliances match SeAT's local character affiliations, including alts. Unlinked entities remain on the list until a matching account appears. The built-in admin account is excluded.
+- Every matching account loses all other squad memberships, including hidden ones. SeAT's squad observers handle role changes. A local affiliation change or unlink can change the match on the next sync. Overlapping entries keep the account in Blacklist until the last match ends.
+- Former memberships are **not restored**. Review them manually. SeAT automatic squad rules may reassign memberships between syncs. This plugin does not disable login, revoke direct permissions, remove moderator assignments or guarantee continuous exclusion. Review automatic rules and privileged roles separately.
+
+## Tests
+
+From this plugin checkout, install Composer dependencies with SQLite support enabled for PHP and run `composer test`. The test harness uses in-memory SQLite, SeAT squad models and observers, simulated permissions and ESI responses, and Laravel route and Blade compilation. It does not contact ESI or change a SeAT database.

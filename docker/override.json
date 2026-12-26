@@ -1,0 +1,8 @@
+{
+    "autoload": {
+        "Clarynaa\\Hr\\": "packages/seat-hr-tools/src/"
+    },
+    "providers": [
+        "Clarynaa\\Hr\\HrServiceProvider"
+    ]
+}
