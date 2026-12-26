@@ -11,7 +11,7 @@ Once Packagist indexes the release, add `clarynaa/seat-hr-tools` to the comma-se
 For a disposable test stack using the official SeAT 5 Compose configuration with the packages mount enabled, run from the Compose directory. Leave HR Tools out of `SEAT_PLUGINS` when using this method. The development override runs a full Composer update on startup.
 
 ```sh
-git clone --depth 1 --branch v0.1.1 https://github.com/Clarynaa/SeAT-HR-Tools.git packages/seat-hr-tools
+git clone --depth 1 --branch v0.2.0 https://github.com/Clarynaa/SeAT-HR-Tools.git packages/seat-hr-tools
 cp -n packages/seat-hr-tools/docker/override.json packages/override.json
 docker compose up -d --force-recreate front worker scheduler
 # After startup
@@ -26,7 +26,7 @@ Use PHP 8.1+ and SeAT 5. Run these commands from the **SeAT application root** a
 
 ```sh
 composer config repositories.hr vcs https://github.com/Clarynaa/SeAT-HR-Tools.git
-composer require clarynaa/seat-hr-tools:0.1.1
+composer require clarynaa/seat-hr-tools:0.2.0
 php artisan optimize:clear
 php artisan migrate
 ```
@@ -40,6 +40,10 @@ Laravel discovers the provider through Composer. For container deployments, incl
 3. Check that the SeAT scheduler runs regularly. The plugin checks the saved setting every five minutes. You can also run `php artisan hr:sync-blacklist` manually.
 
 **Saving immediately moves all matching accounts into the selected squad and removes their other memberships.** Keep this squad dedicated to the blacklist. Subsequent synchronizations remove any nonmatching users from it. No container restart is needed when changing the selection.
+
+### Upgrading to v0.2.0
+
+Update any pinned version to `0.2.0`. Recreate the official Docker services as described above, or run `php artisan migrate` on a Composer installation. The migration adds optional author fields to existing notes. Assign `global.hr_linked_characters` to any additional roles trusted to see linked accounts.
 
 ### Upgrading from v0.1.0
 
@@ -56,13 +60,16 @@ Grant the global permissions through SeAT roles. For squad-based access, attach 
 | `global.hr_blacklist_add` | Add from ESI or, with diplomacy access, from a diplomacy ticket |
 | `global.hr_blacklist_remove` | Lift an entry with a reason. Without view access, the entry ID is required |
 | `global.hr_recruitment` | Manage ordinary recruitment tickets and notes |
-| `global.hr_opsec` | Full recruitment access including OPSEC-only tickets and notes |
+| `global.hr_opsec` | Full recruitment access including OPSEC-only tickets and notes, plus linked characters in HR searches |
+| `global.hr_linked_characters` | Show linked characters in sections the user can already search. Does not grant section access |
 
 ## Workflow
 
-Search by **exact name** with ESI's public `POST /latest/universe/ids/` endpoint. No character search scope is required. Select the matching pilot, corporation or alliance by type and EVE ID. Only the search name goes to ESI. The lookup also filters local records by name. Clear it to see all records.
+Search by **exact name** with ESI's public `POST /latest/universe/ids/` endpoint. No character search scope is required. Select the matching pilot, corporation or alliance by type and EVE ID. Pilot results include a portrait, corporation, alliance, birth date and security status when available. Corporations show their logo, alliance and member count. Alliances show their logo. ESI receives the search name and public IDs for profile and affiliation lookups. If a profile request fails, the original result remains selectable.
 
-Open a ticket with a subject and first interaction. Each note or status change records the SeAT user ID and time. In Recruitment, restrict the entire ticket at creation to hide the subject and all interactions, or add an OPSEC note to an ordinary ticket. Closing and reopening reasons on ordinary tickets are visible to basic recruiters.
+OPSEC and linked-character viewers see other active characters on a pilot's SeAT account. For groups, they see locally linked pilots whose stored affiliation matches that corporation or alliance. Account links stay local and deleted tokens are excluded. The lookup also filters local records by name. Clear it to see all records.
+
+Open a ticket with a subject and first interaction. New notes and status changes preserve the signed-in user's SeAT ID, name, main character ID and timestamp. Older notes and blacklist actions show the current profile when available. If a former user has no saved name, the ID remains visible. In Recruitment, restrict the entire ticket at creation to hide the subject and all interactions, or add an OPSEC note to an ordinary ticket. Closing and reopening reasons on ordinary tickets are visible to basic recruiters.
 
 From Diplomacy, expand **Blacklist**, supply a separate reason and confirm. Blacklist viewers can read this reason, so keep confidential ticket details out of it. The entry retains a reference to the originating ticket. Removing an entry preserves the audit history.
 

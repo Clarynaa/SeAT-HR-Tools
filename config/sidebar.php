@@ -5,7 +5,7 @@ return [
         'name' => 'HR Tools',
         'icon' => 'fas fa-users',
         'route_segment' => 'hr',
-        'permission' => array_map(fn ($key) => "global.$key", array_keys(require __DIR__.'/permissions.php')),
+        'permission' => array_map(fn ($key) => "global.$key", array_diff(array_keys(require __DIR__.'/permissions.php'), ['hr_linked_characters'])),
         'entries' => [
             ['name' => 'Diplomacy', 'icon' => 'fas fa-handshake', 'route' => 'hr.diplomacy',
                 'permission' => 'global.hr_diplomacy'],

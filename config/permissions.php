@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'hr_linked_characters' => ['label' => 'HR · Linked characters', 'description' => 'See account links and local membership in HR searches.'],
     'hr_diplomacy' => ['label' => 'HR · Diplomacy', 'description' => 'Manage diplomatic tickets and interactions.'],
     'hr_blacklist_view' => ['label' => 'HR · View blacklist', 'description' => 'Read current entries and removal history.'],
     'hr_blacklist_add' => ['label' => 'HR · Add to blacklist', 'description' => 'Blacklist entities and replace matching squad memberships.'],

@@ -7,7 +7,12 @@
         <p>{{ $ticket->name }} · {{ ucfirst($ticket->kind) }} #{{ $ticket->entity_id }}</p>
         @foreach($notes as $note)
             <div class="border-top pt-2">
-                <small>User #{{ $note->author }} · {{ $note->created_at }}</small>
+                @include('hr::author', [
+                    'userId' => $note->author,
+                    'displayName' => $note->author_name ?? $note->current_name,
+                    'portrait' => $note->author_name === null ? $note->current_character_id : $note->author_character_id,
+                ])
+                <small>· {{ $note->created_at }}</small>
                 @if($note->opsec)<span class="badge badge-warning">OPSEC</span>@endif
                 <p class="text-break" style="white-space:pre-wrap">{{ $note->body }}</p>
             </div>

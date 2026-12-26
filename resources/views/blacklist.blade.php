@@ -38,7 +38,12 @@
                 <h5>#{{ $entry->id }} · {{ $entry->name }} · {{ ucfirst($entry->kind) }} #{{ $entry->entity_id }}
                     <span class="badge {{ $entry->active ? 'badge-danger' : 'badge-secondary' }}">{{ $entry->active ? 'Active' : 'Removed' }}</span>
                 </h5>
-                <small>Added by user #{{ $entry->added_by }} · {{ $entry->added_at }}</small>
+                <small>Added by
+                    @include('hr::author', [
+                        'userId' => $entry->added_by,
+                        'displayName' => $actors->get($entry->added_by)?->name,
+                        'portrait' => $actors->get($entry->added_by)?->main_character_id,
+                    ]) · {{ $entry->added_at }}</small>
                 <p class="text-break" style="white-space:pre-wrap">{{ $entry->reason }}</p>
                 @if($entry->ticket_id)
                     @can('global.hr_diplomacy')
@@ -46,7 +51,12 @@
                     @endcan
                 @endif
                 @if(!$entry->active)
-                    <small>Removed by user #{{ $entry->removed_by }} · {{ $entry->removed_at }}</small>
+                    <small>Removed by
+                    @include('hr::author', [
+                        'userId' => $entry->removed_by,
+                        'displayName' => $actors->get($entry->removed_by)?->name,
+                        'portrait' => $actors->get($entry->removed_by)?->main_character_id,
+                    ]) · {{ $entry->removed_at }}</small>
                     <p class="text-break" style="white-space:pre-wrap">{{ $entry->removal_reason }}</p>
                 @elseif($remove)
                     @include('hr::remove')

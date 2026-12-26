@@ -48,6 +48,7 @@ $app['db.schema'] = $db->getConnection()->getSchemaBuilder();
 $app[AuthFactory::class] = new class {
     public function check() { return false; }
     public function id() { return 42; }
+    public function user() { return DB::table('users')->find(42); }
 };
 $app[ViewFactory::class] = new class {
     public function make($view, $data) { return $data; }
@@ -68,10 +69,14 @@ Gate::swap(new class {
 
 $migration = require glob(__DIR__.'/../database/migrations/*.php')[0];
 $migration->up();
+$authorsMigration = require glob(__DIR__.'/../database/migrations/*.php')[2];
+$authorsMigration->up();
 DB::unprepared(<<<'SQL'
 CREATE TABLE global_settings (name TEXT PRIMARY KEY, value TEXT, created_at TEXT, updated_at TEXT);
 CREATE TABLE squads (id INTEGER PRIMARY KEY, type TEXT, name TEXT);
-CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
+CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, main_character_id INTEGER);
+CREATE TABLE character_infos (character_id INTEGER PRIMARY KEY, name TEXT);
+INSERT INTO character_infos VALUES (10,'A'),(11,'Alt'),(20,'B'),(30,'Expired');
 CREATE TABLE squad_member (squad_id INTEGER, user_id INTEGER, created_at TEXT, updated_at TEXT, PRIMARY KEY(squad_id,user_id));
 CREATE TABLE squad_role (squad_id INTEGER, role_id INTEGER);
 CREATE TABLE roles (id INTEGER PRIMARY KEY);
@@ -79,7 +84,7 @@ CREATE TABLE role_user (role_id INTEGER, user_id INTEGER);
 CREATE TABLE refresh_tokens (user_id INTEGER, character_id INTEGER, deleted_at TEXT);
 CREATE TABLE character_affiliations (character_id INTEGER, corporation_id INTEGER, alliance_id INTEGER);
 INSERT INTO squads VALUES (9,'hidden','Blacklist'), (2,'manual','Public'), (3,'hidden','Private');
-INSERT INTO users VALUES (1,'A'), (2,'B'), (3,'C');
+INSERT INTO users VALUES (1,'A',10), (2,'B',20), (3,'C',30), (42,'Diplomat',420);
 INSERT INTO squad_member VALUES (2,1,NULL,NULL), (3,1,NULL,NULL), (2,2,NULL,NULL), (2,3,NULL,NULL);
 INSERT INTO roles VALUES (7),(8);
 INSERT INTO squad_role VALUES (2,7),(9,8);
@@ -98,12 +103,23 @@ $settingsMigration->up();
 check(Blacklist::squadId() === 0, 'fresh install has no selected squad');
 SquadMember::observe(SquadMemberObserver::class);
 Http::swap(new Factory());
-Http::fake(['esi.evetech.net/*' => Http::response([
-    'characters' => [['name' => 'A', 'id' => 10]],
-    'corporations' => [['name' => 'B', 'id' => 101]],
-    'alliances' => [['name' => 'C', 'id' => 201]],
-    'stations' => [['name' => 'D', 'id' => 99]],
-])]);
+Http::preventStrayRequests();
+Http::fake([
+    'esi.evetech.net/latest/characters/10/' => Http::response([
+        'corporation_id' => 101, 'alliance_id' => 201, 'security_status' => 0, 'birthday' => '2015-01-02T01:23:45Z',
+    ]),
+    'esi.evetech.net/latest/characters/20/' => Http::response([], 503),
+    'esi.evetech.net/latest/corporations/101/' => Http::response(['member_count' => 1234, 'alliance_id' => 201]),
+    'esi.evetech.net/latest/universe/names/' => Http::response([
+        ['id' => 101, 'name' => 'Star Corp'], ['id' => 201, 'name' => 'Star Alliance'],
+    ]),
+    'esi.evetech.net/latest/universe/ids/' => Http::response([
+        'characters' => [['name' => 'A', 'id' => 10]],
+        'corporations' => [['name' => 'B', 'id' => 101]],
+        'alliances' => [['name' => 'C', 'id' => 201]],
+        'stations' => [['name' => 'D', 'id' => 99]],
+    ]),
+]);
 $targets = (new EveDirectory())->find('A');
 check(array_column($targets, 'kind') === ['character', 'corporation', 'alliance'], 'ESI entity selection');
 
@@ -191,11 +207,32 @@ check(DB::table('hr_blacklist')->where('active', true)->count() === 1, 'duplicat
 $session = new Illuminate\Session\Store('hr', new Illuminate\Session\ArraySessionHandler(10));
 $search = hrRequest('diplomacy', 0, ['q' => 'A']);
 $search->setLaravelSession($session);
-check(count($controller->tickets($search)['results']) === 3, 'search results reach ticket form');
+$results = $controller->tickets($search)['results'];
+check(count($results) === 3, 'search results reach ticket form');
+check($results['character-10']['affiliations'] === ['Corporation' => 'Star Corp', 'Alliance' => 'Star Alliance'], 'pilot affiliations');
+check($results['corporation-101']['members'] === 1234 && $results['corporation-101']['affiliations']['Alliance'] === 'Star Alliance', 'corporation profile');
+check($results['character-10']['linked'] === null, 'ordinary roles receive no account links');
+$permissions->permissions[] = 'global.hr_opsec';
+check($controller->tickets($search)['results']['character-10']['linked']->has(11), 'OPSEC can see links');
+array_pop($permissions->permissions);
+$permissions->permissions[] = 'global.hr_linked_characters';
+$profiles = $controller->tickets($search)['results'];
+check($profiles['character-10']['linked']->all() === [11 => 'Alt'], 'other characters on same account');
+check($profiles['corporation-101']['linked']->all() === [11 => 'Alt'], 'corporation excludes deleted tokens');
+check($profiles['alliance-201']['linked']->all() === [11 => 'Alt', 20 => 'B'], 'local alliance members');
+check($session->get('hr.lookup')['character-10'] === $targets[0], 'only identity stored in session');
+$degraded = (new EveDirectory())->profiles([['kind' => 'character', 'entity_id' => 20, 'name' => 'B']]);
+check(!$degraded[0]['available'] && $degraded[0]['name'] === 'B', 'profile failure preserves search result');
 $open = hrRequest('diplomacy', 0, ['target' => 'character-10', 'subject' => 'Talks', 'body' => 'Initial contact']);
 $open->setLaravelSession($session);
 $controller->open($open);
 check($controller->show(hrRequest('diplomacy', 4))['notes']->first()->body === 'Initial contact', 'open with initial interaction');
+DB::table('users')->where('id', 42)->update(['name' => 'Renamed', 'main_character_id' => 421]);
+$note = $controller->show(hrRequest('diplomacy', 4))['notes']->first();
+check($note->author === 42 && $note->author_name === 'Diplomat' && $note->author_character_id === 420, 'note preserves original signed-in profile');
+DB::table('hr_notes')->insert(['ticket_id' => 4, 'author' => 42, 'body' => 'Legacy', 'created_at' => now()]);
+$legacy = $controller->show(hrRequest('diplomacy', 4))['notes']->last();
+check($legacy->author_name === null && $legacy->current_name === 'Renamed' && $legacy->current_character_id === 421, 'legacy note resolves current profile');
 $open->merge(['target' => 'character-99']);
 invalid(fn () => $controller->open($open), 'target');
 $permissions->permissions = ['global.hr_blacklist_add'];
@@ -235,5 +272,23 @@ foreach (glob(__DIR__.'/../resources/views/*.blade.php') as $view) {
     token_get_all($compiler->compileString(file_get_contents($view)), TOKEN_PARSE);
 }
 echo "PASS Blade templates compile\n";
+$files = new Illuminate\Filesystem\Filesystem();
+$engines = new Illuminate\View\Engines\EngineResolver();
+$engines->register('blade', fn () => new Illuminate\View\Engines\CompilerEngine($compiler, $files));
+$views = new Illuminate\View\Factory($engines,
+    new Illuminate\View\FileViewFinder($files, [__DIR__.'/../resources/views']), new Dispatcher($app));
+$views->share('__env', $views);
+$html = $views->make('target', ['results' => $profiles])->render();
+check(str_contains($html, 'characters/10/portrait') && str_contains($html, 'Star Corp') &&
+    str_contains($html, 'Star Alliance'), 'pilot image and named affiliations rendered');
+check(str_contains($html, 'Born 2015-01-02') && str_contains($html, 'Security status · 0.00'), 'pilot date and zero security status');
+check(str_contains($html, 'corporations/101/logo') && str_contains($html, '1,234') &&
+    str_contains($html, 'alliances/201/logo'), 'organization logos and member count rendered');
+check(str_contains($html, 'characters/11/portrait') &&
+    !str_contains($views->make('target', compact('results'))->render(), 'characters/11/portrait'),
+    'linked portraits only appear for authorized staff');
+$byline = $views->make('author', ['userId' => 42, 'portrait' => 420, 'displayName' => 'A & B'])->render();
+check(str_contains($byline, 'A &amp; B') && str_contains($byline, 'characters/420/portrait'), 'escaped profile name and main portrait');
+$authorsMigration->down();
 $settingsMigration->down();
 $migration->down();

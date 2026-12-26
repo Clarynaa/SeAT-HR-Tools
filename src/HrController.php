@@ -16,8 +16,9 @@ class HrController
         }
 
         $name = $request->validate(['q' => 'required|string|max:100'])['q'];
+        $directory = new Directory();
         try {
-            $matches = (new Directory())->find($name);
+            $matches = $directory->find($name);
         } catch (ValidationException $error) {
             // Keep local records available even if ESI is down.
             $request->session()->now('hr_lookup_error', $error->errors()['q'][0]);
@@ -30,7 +31,7 @@ class HrController
         // Only server-resolved targets may be submitted.
         $request->session()->put('hr.lookup', $results);
 
-        return $results;
+        return $directory->profiles($results);
     }
 
     private function target(Request $request): array
@@ -92,9 +93,11 @@ class HrController
 
     private function note(int $id, string $body, bool $private): void
     {
+        $author = auth()->user();
         DB::table('hr_notes')->insert([
             'ticket_id' => $id, 'body' => $body, 'opsec' => $private,
-            'author' => auth()->id(), 'created_at' => now(),
+            'author' => $author->id, 'author_name' => $author->name,
+            'author_character_id' => $author->main_character_id, 'created_at' => now(),
         ]);
     }
 
@@ -103,9 +106,10 @@ class HrController
         [$section, $opsec] = $this->access($request);
         $ticket = $this->visible($section, $opsec)->find($request->route('id'));
         abort_unless($ticket, 404);
-        $notes = DB::table('hr_notes')->where('ticket_id', $ticket->id)
-            ->when(! $opsec, fn ($query) => $query->where('opsec', false))
-            ->orderBy('id')->get();
+        $notes = DB::table('hr_notes as n')->leftJoin('users as u', 'u.id', '=', 'n.author')
+            ->where('n.ticket_id', $ticket->id)
+            ->when(! $opsec, fn ($query) => $query->where('n.opsec', false))
+            ->orderBy('n.id')->get(['n.*', 'u.name as current_name', 'u.main_character_id as current_character_id']);
 
         return view('hr::show', compact('section', 'opsec', 'ticket', 'notes'));
     }
@@ -149,12 +153,16 @@ class HrController
             ->when($request->filled('q'), fn ($query) => $query->where('name', trim($request->input('q'))))
             ->orderByDesc('active')->orderByDesc('id')->paginate(20)->withQueryString() : null;
 
+        $actors = $entries ? DB::table('users')
+            ->whereIn('id', $entries->pluck('added_by')->merge($entries->pluck('removed_by'))->filter()->unique())
+            ->get(['id', 'name', 'main_character_id'])->keyBy('id') : null;
+
         $settings = Gate::allows('global.superuser') ? [
             'selected' => Blacklist::squadId(),
             'squads' => DB::table('squads')->where('type', 'hidden')->orderBy('name')->pluck('name', 'id'),
         ] : null;
 
-        return view('hr::blacklist', compact('section', 'results', 'entries', 'add', 'remove', 'settings'));
+        return view('hr::blacklist', compact('section', 'results', 'entries', 'actors', 'add', 'remove', 'settings'));
     }
 
     public function saveSettings(Request $request, Blacklist $blacklist)
