@@ -37,7 +37,8 @@
                         @foreach($result['linked'] as $id => $name)
                             <span class="mr-3 mb-2">
                                 {!! img('characters', 'portrait', $id, 32, ['class' => 'img-circle', 'loading' => 'lazy', 'alt' => ''], false) !!}
-                                {{ $name ?? 'Character' }} <small class="text-muted">#{{ $id }}</small>
+                                <a href="{{ route('seatcore::character.view.sheet', ['character' => $id]) }}">{{ $name ?? 'Character' }}</a>
+                                <small class="text-muted">#{{ $id }}</small>
                             </span>
                         @endforeach
                     </div>

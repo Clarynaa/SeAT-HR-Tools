@@ -40,9 +40,8 @@
                 </h5>
                 <small>Added by
                     @include('hr::author', [
-                        'userId' => $entry->added_by,
                         'displayName' => $actors->get($entry->added_by)?->name,
-                        'portrait' => $actors->get($entry->added_by)?->main_character_id,
+                        'characterId' => $actors->get($entry->added_by)?->main_character_id,
                     ]) · {{ $entry->added_at }}</small>
                 <p class="text-break" style="white-space:pre-wrap">{{ $entry->reason }}</p>
                 @if($entry->ticket_id)
@@ -53,9 +52,8 @@
                 @if(!$entry->active)
                     <small>Removed by
                     @include('hr::author', [
-                        'userId' => $entry->removed_by,
                         'displayName' => $actors->get($entry->removed_by)?->name,
-                        'portrait' => $actors->get($entry->removed_by)?->main_character_id,
+                        'characterId' => $actors->get($entry->removed_by)?->main_character_id,
                     ]) · {{ $entry->removed_at }}</small>
                     <p class="text-break" style="white-space:pre-wrap">{{ $entry->removal_reason }}</p>
                 @elseif($remove)

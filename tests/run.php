@@ -278,6 +278,9 @@ $engines->register('blade', fn () => new Illuminate\View\Engines\CompilerEngine(
 $views = new Illuminate\View\Factory($engines,
     new Illuminate\View\FileViewFinder($files, [__DIR__.'/../resources/views']), new Dispatcher($app));
 $views->share('__env', $views);
+$router->get('characters/{character}/sheet', fn () => null)->name('seatcore::character.view.sheet');
+$router->getRoutes()->refreshNameLookups();
+$app['url'] = new Illuminate\Routing\UrlGenerator($router->getRoutes(), Request::create('https://seat.test/'));
 $html = $views->make('target', ['results' => $profiles])->render();
 check(str_contains($html, 'characters/10/portrait') && str_contains($html, 'Star Corp') &&
     str_contains($html, 'Star Alliance'), 'pilot image and named affiliations rendered');
@@ -287,8 +290,16 @@ check(str_contains($html, 'corporations/101/logo') && str_contains($html, '1,234
 check(str_contains($html, 'characters/11/portrait') &&
     !str_contains($views->make('target', compact('results'))->render(), 'characters/11/portrait'),
     'linked portraits only appear for authorized staff');
-$byline = $views->make('author', ['userId' => 42, 'portrait' => 420, 'displayName' => 'A & B'])->render();
+$byline = $views->make('author', ['characterId' => 420, 'displayName' => 'A & B'])->render();
 check(str_contains($byline, 'A &amp; B') && str_contains($byline, 'characters/420/portrait'), 'escaped profile name and main portrait');
+check(str_contains($html, 'href="https://seat.test/characters/11/sheet"'), 'linked character opens local SeAT profile');
+check(str_contains($byline, 'href="https://seat.test/characters/420/sheet"') &&
+    trim(strip_tags($byline)) === 'A &amp; B', 'byline links to character sheet without a visible account number');
+foreach (['Admin', null] as $name) {
+    $plain = $views->make('author', ['characterId' => null, 'displayName' => $name])->render();
+    check(!str_contains($plain, 'href=') && trim(strip_tags($plain)) === ($name ?? 'Unknown user'),
+        'plain byline without a character for '.($name ?? 'deleted account'));
+}
 $authorsMigration->down();
 $settingsMigration->down();
 $migration->down();
