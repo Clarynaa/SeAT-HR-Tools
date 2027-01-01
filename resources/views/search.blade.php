@@ -1,4 +1,7 @@
 <form method="get" action="{{ route('hr.'.$section) }}" class="mb-3">
+    @if(isset($filter))
+        <input type="hidden" name="tag" value="{{ $filter }}">
+    @endif
     <label for="q">Exact pilot, corporation or alliance name</label>
     <div class="input-group">
         <input class="form-control" id="q" name="q" value="{{ request('q') }}" maxlength="100" required>

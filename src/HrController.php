@@ -63,12 +63,22 @@ class HrController
     public function tickets(Request $request)
     {
         [$section, $opsec] = $this->access($request);
+        $tags = $section === 'diplomacy' ? DiplomacyTags::all() : collect();
+        $filter = null;
+        if ($section === 'diplomacy' && $request->filled('tag')) {
+            $filter = (int) $request->validate(['tag' => 'integer|min:1'])['tag'];
+            abort_unless($tags->has($filter), 404);
+        }
         $results = $this->search($request);
         $tickets = $this->visible($section, $opsec)
+            ->when($filter, fn ($query) => $query->whereIn('id',
+                DB::table('hr_ticket_tags')->select('ticket_id')->where('tag_id', $filter)))
             ->when($request->filled('q'), fn ($query) => $query->where('name', trim($request->input('q'))))
             ->orderByDesc('updated_at')->orderByDesc('id')->paginate(20)->withQueryString();
 
-        return view('hr::tickets', compact('section', 'opsec', 'tickets', 'results'));
+        $assigned = $tags->isEmpty() ? collect() : DiplomacyTags::forTickets($tickets->pluck('id')->all());
+
+        return view('hr::tickets', compact('section', 'opsec', 'tickets', 'results', 'tags', 'assigned', 'filter'));
     }
 
     public function open(Request $request)
@@ -78,12 +88,16 @@ class HrController
         abort_if($private && ! $opsec, 403);
         $data = $request->validate(['subject' => 'required|string|max:160', 'body' => 'required|string|max:10000']);
         $target = $this->target($request);
-        $id = DB::transaction(function () use ($section, $private, $target, $data) {
+        $id = DB::transaction(function () use ($section, $private, $target, $data, $request) {
             $id = DB::table('hr_tickets')->insertGetId($target + [
                 'section' => $section, 'subject' => $data['subject'], 'opsec' => $private,
                 'author' => auth()->id(), 'created_at' => now(), 'updated_at' => now(),
             ]);
             $this->note($id, $data['body'], $private);
+
+            if ($section === 'diplomacy' && $request->has('tags')) {
+                DiplomacyTags::sync($id, $request);
+            }
 
             return $id;
         });
@@ -111,7 +125,10 @@ class HrController
             ->when(! $opsec, fn ($query) => $query->where('n.opsec', false))
             ->orderBy('n.id')->get(['n.*', 'u.name as current_name', 'u.main_character_id as current_character_id']);
 
-        return view('hr::show', compact('section', 'opsec', 'ticket', 'notes'));
+        $tags = $section === 'diplomacy' ? DiplomacyTags::all() : collect();
+        $selected = $tags->isEmpty() ? [] : DiplomacyTags::forTickets([$ticket->id])->get($ticket->id, []);
+
+        return view('hr::show', compact('section', 'opsec', 'ticket', 'notes', 'tags', 'selected'));
     }
 
     public function update(Request $request)

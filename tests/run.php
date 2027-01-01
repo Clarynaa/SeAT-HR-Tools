@@ -71,6 +71,8 @@ $migration = require glob(__DIR__.'/../database/migrations/*.php')[0];
 $migration->up();
 $authorsMigration = require glob(__DIR__.'/../database/migrations/*.php')[2];
 $authorsMigration->up();
+$tagMigration = require glob(__DIR__.'/../database/migrations/*.php')[3];
+$tagMigration->up();
 DB::unprepared(<<<'SQL'
 CREATE TABLE global_settings (name TEXT PRIMARY KEY, value TEXT, created_at TEXT, updated_at TEXT);
 CREATE TABLE squads (id INTEGER PRIMARY KEY, type TEXT, name TEXT);
@@ -223,7 +225,14 @@ check($profiles['alliance-201']['linked']->all() === [11 => 'Alt', 20 => 'B'], '
 check($session->get('hr.lookup')['character-10'] === $targets[0], 'only identity stored in session');
 $degraded = (new EveDirectory())->profiles([['kind' => 'character', 'entity_id' => 20, 'name' => 'B']]);
 check(!$degraded[0]['available'] && $degraded[0]['name'] === 'B', 'profile failure preserves search result');
-$open = hrRequest('diplomacy', 0, ['target' => 'character-10', 'subject' => 'Talks', 'body' => 'Initial contact']);
+$tagController = new Clarynaa\Hr\DiplomacyTags();
+$tagController->save(hrRequest('diplomacy', 0, ['name' => 'Trade', 'color' => 'primary']));
+$tagController->save(hrRequest('diplomacy', 0, ['name' => '  Follow   up ', 'color' => 'danger']));
+$catalog = Clarynaa\Hr\DiplomacyTags::all();
+check($catalog->pluck('name')->all() === ['Follow up', 'Trade'], 'define reusable sorted tags');
+invalid(fn () => $tagController->save(hrRequest('diplomacy', 0, ['name' => 'trade', 'color' => 'info'])), 'name');
+invalid(fn () => $tagController->save(hrRequest('diplomacy', 0, ['name' => 'Test', 'color' => 'invalid'])), 'color');
+$open = hrRequest('diplomacy', 0, ['target' => 'character-10', 'subject' => 'Talks', 'body' => 'Initial contact', 'tags' => ['1', '2']]);
 $open->setLaravelSession($session);
 $controller->open($open);
 check($controller->show(hrRequest('diplomacy', 4))['notes']->first()->body === 'Initial contact', 'open with initial interaction');
@@ -233,6 +242,33 @@ check($note->author === 42 && $note->author_name === 'Diplomat' && $note->author
 DB::table('hr_notes')->insert(['ticket_id' => 4, 'author' => 42, 'body' => 'Legacy', 'created_at' => now()]);
 $legacy = $controller->show(hrRequest('diplomacy', 4))['notes']->last();
 check($legacy->author_name === null && $legacy->current_name === 'Renamed' && $legacy->current_character_id === 421, 'legacy note resolves current profile');
+$detail = $controller->show(hrRequest('diplomacy', 4));
+check(count($detail['selected']) === 2, 'open with multiple tags');
+$open->merge(['tags' => [999]]);
+invalid(fn () => $controller->open($open), 'tags');
+check(DB::table('hr_tickets')->count() === 4, 'invalid tag rolls back ticket creation');
+$tagController->assign(hrRequest('diplomacy', 3, ['tags' => [1]]));
+$filtered = $controller->tickets(hrRequest('diplomacy', 0, ['tag' => 2]));
+check($filtered['tickets']->pluck('id')->all() === [4] && count($filtered['assigned'][4]) === 2, 'filter shows only matching tickets with all their tags');
+denied(fn () => $tagController->assign(hrRequest('diplomacy', 1, ['tags' => [1]])), 404, 'cannot tag a recruitment ticket');
+invalid(fn () => $tagController->assign(hrRequest('diplomacy', 3, ['tags' => [999]])), 'tags');
+check($controller->show(hrRequest('diplomacy', 3))['selected'] === [1], 'invalid reassignment preserves existing tags');
+$edit = hrRequest('diplomacy', 0, ['name' => 'Trade & aid', 'color' => 'success']);
+$edit->route()->setParameter('tag', 1);
+$tagController->save($edit);
+check($controller->show(hrRequest('diplomacy', 4))['tags'][1]->name === 'Trade & aid', 'rename shared tag');
+invalid(fn () => $tagController->delete($edit), 'tag');
+$tagController->assign(hrRequest('diplomacy', 3));
+$tagController->assign(hrRequest('diplomacy', 4, ['tags' => [2]]));
+check($controller->show(hrRequest('diplomacy', 3))['selected'] === [], 'clear tags');
+$tagController->delete($edit);
+check(Clarynaa\Hr\DiplomacyTags::all()->keys()->all() === [2], 'delete unused tag');
+$permissions->permissions = ['global.hr_recruitment'];
+check($controller->tickets(hrRequest('recruitment', 0))['tags']->isEmpty(), 'recruitment cannot see diplomacy tags');
+denied(fn () => $tagController->assign(hrRequest('diplomacy', 3)), 403, 'assignment requires diplomacy access');
+denied(fn () => $tagController->save($edit), 403, 'definition requires diplomacy access');
+denied(fn () => $tagController->delete($edit), 403, 'deletion requires diplomacy access');
+$permissions->permissions = ['global.hr_diplomacy'];
 $open->merge(['target' => 'character-99']);
 invalid(fn () => $controller->open($open), 'target');
 $permissions->permissions = ['global.hr_blacklist_add'];
@@ -300,6 +336,23 @@ foreach (['Admin', null] as $name) {
     check(!str_contains($plain, 'href=') && trim(strip_tags($plain)) === ($name ?? 'Unknown user'),
         'plain byline without a character for '.($name ?? 'deleted account'));
 }
+$tagData = ['tags' => $catalog, 'selected' => [2]];
+$picker = $views->make('tag-picker', $tagData)->render();
+check(substr_count($picker, 'checked') === 1 && str_contains($picker, 'Follow up'), 'tag editor marks selected tag');
+$badges = $views->make('tag-badges', $tagData)->render();
+check(str_contains($badges, '/hr/diplomacy?tag=2') && !str_contains($badges, 'Trade'), 'assigned badge links to filtered list');
+$app['session'] = $session;
+$session->regenerateToken();
+$views->addNamespace('hr', __DIR__.'/../resources/views');
+$manager = $views->make('tag-manager', ['tags' => $catalog, 'errors' => new Illuminate\Support\MessageBag()])->render();
+check(substr_count($manager, 'name="_token"') === 5 && str_contains($manager, 'value="Trade"') &&
+    str_contains($manager, '/hr/diplomacy/tags/2/delete'), 'tag manager renders protected create, edit and delete forms');
+foreach (['tags' => 'create', 'tags/2' => 'edit', 'tags/2/delete' => 'delete', '3/tags' => 'assign'] as $path => $action) {
+    $matched = $router->getRoutes()->match(Request::create('/hr/diplomacy/'.$path, 'POST'));
+    check($matched->getName() === 'hr.diplomacy.tags.'.$action && in_array('auth', $matched->middleware()),
+        "authenticated tag $action route");
+}
+$tagMigration->down();
 $authorsMigration->down();
 $settingsMigration->down();
 $migration->down();

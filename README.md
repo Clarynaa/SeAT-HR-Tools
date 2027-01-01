@@ -11,7 +11,7 @@ Once Packagist indexes the release, add `clarynaa/seat-hr-tools` to the comma-se
 For a disposable test stack using the official SeAT 5 Compose configuration with the packages mount enabled, run from the Compose directory. Leave HR Tools out of `SEAT_PLUGINS` when using this method. The development override runs a full Composer update on startup.
 
 ```sh
-git clone --depth 1 --branch v0.2.1 https://github.com/Clarynaa/SeAT-HR-Tools.git packages/seat-hr-tools
+git clone --depth 1 --branch v0.3.0 https://github.com/Clarynaa/SeAT-HR-Tools.git packages/seat-hr-tools
 cp -n packages/seat-hr-tools/docker/override.json packages/override.json
 docker compose up -d --force-recreate front worker scheduler
 # After startup
@@ -26,7 +26,7 @@ Use PHP 8.1+ and SeAT 5. Run these commands from the **SeAT application root** a
 
 ```sh
 composer config repositories.hr vcs https://github.com/Clarynaa/SeAT-HR-Tools.git
-composer require clarynaa/seat-hr-tools:0.2.1
+composer require clarynaa/seat-hr-tools:0.3.0
 php artisan optimize:clear
 php artisan migrate
 ```
@@ -41,9 +41,9 @@ Laravel discovers the provider through Composer. For container deployments, incl
 
 **Saving immediately moves all matching accounts into the selected squad and removes their other memberships.** Keep this squad dedicated to the blacklist. Subsequent synchronizations remove any nonmatching users from it. No container restart is needed when changing the selection.
 
-### Upgrading to v0.2.1
+### Upgrading to v0.3.0
 
-Update any pinned version to `0.2.1`. Recreate the official Docker services as described above, or run `php artisan migrate` on a Composer installation. Upgrades from before v0.2.0 add optional author fields to existing notes. No new migration is needed from v0.2.0. Assign `global.hr_linked_characters` to any additional roles trusted to see linked accounts.
+Update any pinned version to `0.3.0`. Recreate the official Docker services as described above, or run `php artisan migrate` on a Composer installation. Upgrades from before v0.2.0 add optional author fields to existing notes. The v0.3.0 migration creates two tables for tag definitions and ticket assignments. Existing tickets start without tags. Assign `global.hr_linked_characters` to any additional roles trusted to see linked accounts.
 
 ### Upgrading from v0.1.0
 
@@ -55,7 +55,7 @@ Grant the global permissions through SeAT roles. For squad-based access, attach 
 
 | Permission | Access |
 | --- | --- |
-| `global.hr_diplomacy` | Open, read, annotate, close and reopen diplomacy tickets |
+| `global.hr_diplomacy` | Manage shared tags and open, annotate, close and reopen diplomacy tickets |
 | `global.hr_blacklist_view` | See active entries, reasons, timestamps, actors and removal history |
 | `global.hr_blacklist_add` | Add from ESI or, with diplomacy access, from a diplomacy ticket |
 | `global.hr_blacklist_remove` | Lift an entry with a reason. Without view access, the entry ID is required |
@@ -72,6 +72,14 @@ OPSEC and linked-character viewers see other active characters on a pilot's SeAT
 Open a ticket with a subject and first interaction. New notes and status changes preserve the signed-in user's SeAT ID, name, main character ID and timestamp. Older notes and blacklist actions show the current profile when available. Author names and portraits link to the character sheet in this SeAT instance, subject to normal SeAT permissions. Account IDs stay in the database. Accounts without a character show a plain name or “Unknown user”. In Recruitment, restrict the entire ticket at creation to hide the subject and all interactions, or add an OPSEC note to an ordinary ticket. Closing and reopening reasons on ordinary tickets are visible to basic recruiters.
 
 From Diplomacy, expand **Blacklist**, supply a separate reason and confirm. Blacklist viewers can read this reason, so keep confidential ticket details out of it. The entry retains a reference to the originating ticket. Removing an entry preserves the audit history.
+
+### Diplomacy tags
+
+1. Open **HR Tools → Diplomacy → Manage tags**. Enter a name of up to 40 characters, choose a color and click **Create tag**. Names ignore case and repeated spaces.
+2. Select any number of tags when opening a ticket. On an existing ticket, use **Edit tags → Save tags**. Clear every checkbox to remove all tags. Closed tickets can be tagged without reopening them.
+3. Click a tag above the list to filter by it, or click a ticket badge to find tickets with the same tag. **All tags** removes the filter and keeps the current name search.
+
+Anyone with Diplomacy access can rename or recolor a shared tag across all tickets. Only unused tags can be deleted. Recruitment tickets have no access to these tags.
 
 ### Effect on access
 
